@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
+  <title>Legado 阅读书源小说下载器 - 开源 Legado 3.0 书源解析与全网小说下载工具</title>
+  
+  <!-- Primary Meta Tags -->
+  <meta name="title" content="Legado 阅读书源小说下载器 - 开源 Legado 3.0 书源解析与全网小说下载工具" />
+  <meta name="description" content="基于 Cloudflare Workers & SQLite 构建的开源 Legado (阅读 3.0) 书源解析与全网小说在线阅读、批量 TXT 导出下载系统。支持 Legado 选择器语法、规则在线调试、跨端书架同步与全屏沉浸阅读。" />
+  <meta name="keywords" content="阅读书源, Legado, Legado 3.0, 小说下载器, 小说阅读器, 笔趣阁书源, 得奇小说网, TXT小说下载, 书源导入, 书源解析, 规则调试, 离线阅读" />
+  <meta name="author" content="Legado Reader" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+  <meta name="theme-color" content="#f5f4ef" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="阅读书源下载器" />
+
+  <!-- Favicon -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📖</text></svg>" />
+
+  <!-- Open Graph / Facebook -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Legado Book Source Reader & Downloader" />
+  <meta property="og:title" content="Legado 阅读书源小说下载器 - 3.0 规则解析与全网小说下载" />
+  <meta property="og:description" content="支持 Legado 3.0 阅读书源配置导入、全网小说聚合搜索、多线程离线下载与在线沉浸阅读。" />
+  <meta property="og:locale" content="zh_CN" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Legado 阅读书源小说下载器" />
+  <meta name="twitter:description" content="开源 Legado (阅读 3.0) 书源解析与全网小说下载管理工具" />
+
+  <!-- Structured Data / JSON-LD for SEO -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "name": "Legado 阅读书源小说下载器",
+    "alternateName": "Legado Book Source Reader & Downloader",
+    "applicationCategory": "BooksApplication",
+    "operatingSystem": "All",
+    "description": "功能强大的网络小说书源解析与下载工具，完全兼容开源 Legado (阅读 3.0) JSON 书源配置与规则选择器语法。",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "featureList": [
+      "Legado 3.0 书源 JSON 配置导入与管理",
+      "级联选择器 (@链、正则 ## 替换、索引切片)",
+      "多书源聚合搜索与排序",
+      "在线沉浸阅读器 (多主题、目录抽屉)",
+      "全本小说 TXT 离线批量导出",
+      "在线规则调试器与即时测试"
+    ]
+  }
+  </script>
+
+</head>
+<body>
+  <div id="root">
+    <noscript>本 Web 应用需要启用 JavaScript 才能正常运行。</noscript>
+  </div>
+  <script type="module" src="/app.jsx"></script>
+</body>
+</html>
