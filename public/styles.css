@@ -740,6 +740,14 @@ textarea:focus-visible {
   overflow-wrap: anywhere;
 }
 
+.source-name-main {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+}
+
 .source-group-tag,
 .source-status-tag,
 .source-name-tag {
@@ -1173,6 +1181,15 @@ textarea:focus-visible {
     gap: 14px;
   }
 
+  .download-task-card {
+    padding: 16px;
+  }
+
+  .download-task-actions > button,
+  .download-task-actions > a {
+    min-height: 36px;
+  }
+
   .sources-table {
     max-width: calc(100vw - 32px);
     overflow-x: auto;
@@ -1189,8 +1206,12 @@ textarea:focus-visible {
     row-gap: 6px;
   }
 
-  .source-name-label {
+  .source-name-main {
     flex: 0 0 100%;
+  }
+
+  .source-name-label {
+    flex: 1 1 auto;
   }
 
   .app-main input:not([type="range"]),

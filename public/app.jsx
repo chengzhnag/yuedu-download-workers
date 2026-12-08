@@ -204,6 +204,7 @@ export function App() {
   // Active Reader / Detail State
   const [activeReader, setActiveReader] = useState(null); // { book, chapterIndex, chapters, content }
   const [detailModalBook, setDetailModalBook] = useState(null); // { info, chapters, sourceName, sourceId }
+  const detailRequestIdRef = useRef(0);
   const [importModalOpen, setImportModalOpen] = useState(false);
 
   // Notification helper
@@ -212,6 +213,40 @@ export function App() {
     setTimeout(() => {
       setToast(null);
     }, 3500);
+  };
+
+  const loadBookDetail = async ({ bookUrl, sourceId, sourceName, info: fallbackInfo }) => {
+    const requestId = ++detailRequestIdRef.current;
+    setDetailModalBook({
+      info: fallbackInfo,
+      chapters: [],
+      sourceName: sourceName || "书源",
+      sourceId,
+      bookUrl,
+      loading: true,
+      error: ""
+    });
+
+    try {
+      const infoData = await apiFetch(
+        `./api/book/info?url=${encodeURIComponent(bookUrl)}&sourceId=${encodeURIComponent(sourceId || "")}`
+      );
+      if (detailRequestIdRef.current !== requestId) return;
+      setDetailModalBook({
+        info: infoData.info || fallbackInfo,
+        chapters: infoData.chapters || [],
+        sourceName: infoData.sourceName || sourceName || "书源",
+        sourceId,
+        bookUrl,
+        loading: false,
+        error: ""
+      });
+    } catch (error) {
+      if (detailRequestIdRef.current !== requestId) return;
+      setDetailModalBook(current => current?.bookUrl === bookUrl
+        ? { ...current, loading: false, error: error.message }
+        : current);
+    }
   };
 
   // Initial Data Load
@@ -611,20 +646,13 @@ export function App() {
           <BookshelfView
             bookshelf={bookshelf}
             onOpenReader={(b) => startReading(b, b.current_chapter_index || 0)}
-            onOpenDetail={async (b) => {
-              showToast(`正在查询《${b.title}》章节详情...`, "info");
-              try {
-                const infoData = await apiFetch(`./api/book/info?url=${encodeURIComponent(b.book_url)}&sourceId=${encodeURIComponent(b.source_id || "")}`);
-                setDetailModalBook({
-                  info: infoData.info || { title: b.title, author: b.author, intro: b.intro, coverUrl: b.cover_url },
-                  chapters: infoData.chapters || [],
-                  sourceName: infoData.sourceName || "书源",
-                  sourceId: b.source_id,
-                  bookUrl: b.book_url
-                });
-              } catch (e) {
-                showToast(`查询失败: ${e.message}`, "error");
-              }
+            onOpenDetail={(b) => {
+              loadBookDetail({
+                bookUrl: b.book_url,
+                sourceId: b.source_id,
+                sourceName: "书源",
+                info: { title: b.title, author: b.author, intro: b.intro, coverUrl: b.cover_url }
+              });
             }}
             onRemove={removeFromBookshelf}
             onGoSearch={() => setActiveTab("search")}
@@ -637,20 +665,13 @@ export function App() {
             bookshelf={bookshelf}
             onStartReading={(b, sourceId) => startReading(b, 0, null, sourceId)}
             onAddToBookshelf={addToBookshelf}
-            onOpenDetail={async (b) => {
-              showToast(`正在解析《${b.title}》全书目录...`, "info");
-              try {
-                const infoData = await apiFetch(`./api/book/info?url=${encodeURIComponent(b.bookUrl)}&sourceId=${encodeURIComponent(b.sourceUrl || "")}`);
-                setDetailModalBook({
-                  info: infoData.info || { title: b.title, author: b.author, intro: b.intro, coverUrl: b.coverUrl },
-                  chapters: infoData.chapters || [],
-                  sourceName: b.sourceName || infoData.sourceName || "书源",
-                  sourceId: b.sourceUrl,
-                  bookUrl: b.bookUrl
-                });
-              } catch (e) {
-                showToast(`解析失败: ${e.message}`, "error");
-              }
+            onOpenDetail={(b) => {
+              loadBookDetail({
+                bookUrl: b.bookUrl,
+                sourceId: b.sourceUrl,
+                sourceName: b.sourceName || "书源",
+                info: { title: b.title, author: b.author, intro: b.intro, coverUrl: b.coverUrl }
+              });
             }}
           />
         )}
@@ -722,7 +743,10 @@ export function App() {
       {detailModalBook && (
         <BookDetailModal
           data={detailModalBook}
-          onClose={() => setDetailModalBook(null)}
+          onClose={() => {
+            detailRequestIdRef.current++;
+            setDetailModalBook(null);
+          }}
           onStartReading={(chIdx) => {
             startReading(
               {
@@ -864,7 +888,7 @@ function BookshelfView({ bookshelf, onOpenReader, onOpenDetail, onRemove, onGoSe
                 </div>
 
                 <div className="mt-4 pt-3 border-t border-slate-800/80 space-y-2">
-                  <div className="flex items-center justify-between text-xs text-slate-400">
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-slate-400">
                     <span className="truncate max-w-[180px] font-mono">
                       {b.current_chapter_title || `第 ${currentIdx + 1} 章`}
                     </span>
@@ -1011,26 +1035,10 @@ function SearchView({ sources, bookshelf, onStartReading, onAddToBookshelf, onOp
 
       </div>
 
-      {/* Search Status & Sources Performance */}
+      {/* Search Result Count */}
       {searchResponse && (
-        <div className="bg-slate-900/50 border border-slate-800/80 rounded-lg p-3 text-xs flex flex-wrap items-center justify-between gap-3 text-slate-400">
-          <div>
-            找到 <span className="text-indigo-400 font-semibold">{searchResponse.total}</span> 本相关小说
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {searchResponse.sourcesTested?.map((st) => (
-              <span
-                key={st.sourceName}
-                className={`search-source-status px-2 py-0.5 rounded border ${
-                  st.ok
-                    ? "bg-emerald-950/40 border-emerald-800/60 text-emerald-300"
-                    : "bg-slate-800 border-slate-700 text-slate-500"
-                }`}
-              >
-                {st.sourceName}: {st.count}本 ({st.elapsed}ms)
-              </span>
-            ))}
-          </div>
+        <div className="bg-slate-900/50 border border-slate-800/80 rounded-lg p-3 text-xs text-slate-400">
+          找到 <span className="text-indigo-400 font-semibold">{searchResponse.total}</span> 本相关小说
         </div>
       )}
 
@@ -1172,10 +1180,42 @@ function SearchView({ sources, bookshelf, onStartReading, onAddToBookshelf, onOp
 // ---------------------------------------------------------------------
 function SourcesView({ sources, onReload, onOpenImport, showToast, requestConfirmation }) {
   const [filterGroup, setFilterGroup] = useState("ALL");
+  const [selectedSourceIds, setSelectedSourceIds] = useState(() => new Set());
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [isValidating, setIsValidating] = useState(false);
+  const [sourceHealth, setSourceHealth] = useState({});
 
   const groups = ["ALL", ...new Set(sources.map(s => s.bookSourceGroup || "默认"))];
 
   const filteredSources = filterGroup === "ALL" ? sources : sources.filter(s => (s.bookSourceGroup || "默认") === filterGroup);
+  const selectedVisibleCount = filteredSources.filter(source => selectedSourceIds.has(source.id)).length;
+  const allVisibleSelected = filteredSources.length > 0 && selectedVisibleCount === filteredSources.length;
+
+  useEffect(() => {
+    const sourceIds = new Set(sources.map(source => source.id));
+    setSelectedSourceIds(current => new Set([...current].filter(id => sourceIds.has(id))));
+    setSourceHealth(current => Object.fromEntries(
+      Object.entries(current).filter(([id]) => sourceIds.has(id))
+    ));
+  }, [sources]);
+
+  const toggleSourceSelection = sourceId => {
+    setSelectedSourceIds(current => {
+      const next = new Set(current);
+      if (next.has(sourceId)) next.delete(sourceId);
+      else next.add(sourceId);
+      return next;
+    });
+  };
+
+  const toggleVisibleSources = () => {
+    setSelectedSourceIds(current => {
+      const next = new Set(current);
+      if (allVisibleSelected) filteredSources.forEach(source => next.delete(source.id));
+      else filteredSources.forEach(source => next.add(source.id));
+      return next;
+    });
+  };
 
   const toggleSourceEnabled = async (source) => {
     try {
@@ -1199,6 +1239,11 @@ function SourcesView({ sources, onReload, onOpenImport, showToast, requestConfir
     }))) return;
     try {
       await apiFetch(`./api/sources/${encodeURIComponent(source.id)}`, { method: "DELETE" });
+      setSelectedSourceIds(current => {
+        const next = new Set(current);
+        next.delete(source.id);
+        return next;
+      });
       showToast(`已删除书源《${source.bookSourceName}》`);
       onReload();
     } catch (e) {
@@ -1206,18 +1251,89 @@ function SourcesView({ sources, onReload, onOpenImport, showToast, requestConfir
     }
   };
 
-  const resetBuiltin = async () => {
+  const deleteSelectedSources = async () => {
+    const selectedIds = [...selectedSourceIds];
+    if (!selectedIds.length) return;
     if (!(await requestConfirmation({
-      title: "恢复默认书源",
-      message: "确定恢复内置默认书源配置吗？此操作不会清除您自定义导入的书源。",
-      confirmLabel: "恢复默认"
+      title: "批量删除书源",
+      message: `确定删除选中的 ${selectedIds.length} 个书源吗？此操作无法撤销。`,
+      confirmLabel: "删除",
+      destructive: true
     }))) return;
+
+    setIsDeleting(true);
     try {
-      await apiFetch("./api/sources/reset-builtin", { method: "POST" });
-      showToast("已重置并还原默认内置书源！");
+      await apiFetch("./api/sources/bulk-delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: selectedIds })
+      });
+      setSelectedSourceIds(new Set());
+      showToast(`已删除 ${selectedIds.length} 个书源`);
       onReload();
     } catch (e) {
-      showToast(`恢复失败: ${e.message}`, "error");
+      showToast(`批量删除失败: ${e.message}`, "error");
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const validateSources = async () => {
+    if (sources.length === 0) {
+      showToast("没有可验证的书源", "error");
+      return;
+    }
+
+    setIsValidating(true);
+    try {
+      const response = await apiFetch("./api/sources/validate", { method: "POST" });
+      const results = response.results || [];
+      setSourceHealth(Object.fromEntries(results.map(result => [result.id, result])));
+      const failedSources = results.filter(result => !result.ok);
+
+      if (failedSources.length === 0) {
+        showToast(`验证完成，${results.length} 个书源均可用`);
+        return;
+      }
+
+      const failedNames = failedSources.slice(0, 8).map(source => source.sourceName).join("、");
+      const remainingCount = failedSources.length - 8;
+      const sourceList = remainingCount > 0
+        ? `${failedNames} 等 ${failedSources.length} 个书源`
+        : failedNames;
+      const failuresWithReasons = failedSources
+        .slice(0, 5)
+        .map(source => `${source.sourceName}（${source.error}）`)
+        .join("；");
+      const additionalFailures = failedSources.length > 5
+        ? `；另有 ${failedSources.length - 5} 个异常书源`
+        : "";
+      if (!(await requestConfirmation({
+        title: "发现不可用书源",
+        message: `使用关键词「三国」验证后发现 ${sourceList} 异常。${failuresWithReasons}${additionalFailures}。是否清除这些书源？`,
+        confirmLabel: "清除书源",
+        destructive: true
+      }))) return;
+
+      setIsDeleting(true);
+      await apiFetch("./api/sources/bulk-delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: failedSources.map(source => source.id) })
+      });
+      setSelectedSourceIds(current => new Set(
+        [...current].filter(id => !failedSources.some(source => source.id === id))
+      ));
+      setSourceHealth(current => Object.fromEntries(
+        Object.entries(current).filter(([id]) => !failedSources.some(source => source.id === id))
+      ));
+      showToast(`已清除 ${failedSources.length} 个不可用书源`);
+      onReload();
+    } catch (e) {
+      showToast(`验证失败: ${e.message}`, "error");
+    } finally {
+      setIsValidating(false);
+      setIsDeleting(false);
     }
   };
 
@@ -1232,17 +1348,30 @@ function SourcesView({ sources, onReload, onOpenImport, showToast, requestConfir
           <p className="text-sm text-slate-400 mt-1">
             兼容 Legado (阅读 3.0) JSON 格式规则，支持解析抓取、优先级权重设置
           </p>
+          <p className="text-xs text-slate-500 mt-1">
+            验证使用关键词「三国」搜索；未解析到结果的书源也会标记为异常
+          </p>
         </div>
 
         <div className="flex items-center gap-2">
+          {selectedSourceIds.size > 0 && (
+            <button
+              onClick={deleteSelectedSources}
+              disabled={isDeleting || isValidating}
+              className="inline-flex items-center gap-1.5 bg-red-950/70 hover:bg-red-900 text-red-200 border border-red-900/70 disabled:opacity-50 px-3 py-2 rounded-lg text-xs font-medium transition"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              {isDeleting ? "正在删除…" : `删除已选 (${selectedSourceIds.size})`}
+            </button>
+          )}
           <button
-            onClick={resetBuiltin}
-            className="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-lg text-xs font-medium transition"
+            onClick={validateSources}
+            disabled={isValidating || isDeleting}
+            className="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 disabled:opacity-50 px-3 py-2 rounded-lg text-xs font-medium transition"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            重置默认书源
+            <RefreshCw className={`w-3.5 h-3.5 ${isValidating ? "animate-spin" : ""}`} />
+            {isValidating ? "验证中…" : "验证书源"}
           </button>
-
           <button
             onClick={onOpenImport}
             className="inline-flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition shadow-sm"
@@ -1275,6 +1404,19 @@ function SourcesView({ sources, onReload, onOpenImport, showToast, requestConfir
         <table className="w-full text-left text-sm text-slate-300">
           <thead className="bg-slate-900/80 text-xs font-semibold text-slate-400 border-b border-slate-800">
             <tr>
+              <th className="p-3.5 pl-5 w-12">
+                <input
+                  type="checkbox"
+                  aria-label="全选当前列表书源"
+                  title="全选当前分组书源"
+                  checked={allVisibleSelected}
+                  ref={element => {
+                    if (element) element.indeterminate = selectedVisibleCount > 0 && !allVisibleSelected;
+                  }}
+                  onChange={toggleVisibleSources}
+                  className="h-4 w-4 accent-indigo-500 cursor-pointer"
+                />
+              </th>
               <th className="p-3.5 pl-5">书源名称</th>
               <th className="p-3.5">分组</th>
               <th className="p-3.5">基础域名</th>
@@ -1286,8 +1428,42 @@ function SourcesView({ sources, onReload, onOpenImport, showToast, requestConfir
           <tbody className="divide-y divide-slate-800/60">
             {filteredSources.map((s) => (
               <tr key={s.id} className="hover:bg-slate-800/40 transition">
+                <td className="p-3.5 pl-5">
+                  <input
+                    type="checkbox"
+                    aria-label={`选择书源 ${s.bookSourceName}`}
+                    checked={selectedSourceIds.has(s.id)}
+                    onChange={() => toggleSourceSelection(s.id)}
+                    className="h-4 w-4 accent-indigo-500 cursor-pointer"
+                  />
+                </td>
                 <td className="source-name-cell p-3.5 pl-5 font-medium text-slate-100">
-                  <span className="source-name-label">{s.bookSourceName}</span>
+                  <span className="source-name-main">
+                    <span
+                      className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${
+                        sourceHealth[s.id]
+                          ? sourceHealth[s.id].ok
+                            ? "bg-emerald-400"
+                            : "bg-red-400"
+                          : "bg-slate-600"
+                      }`}
+                      title={
+                        sourceHealth[s.id]
+                          ? sourceHealth[s.id].ok
+                            ? `验证通过：解析到 ${sourceHealth[s.id].resultCount} 条结果`
+                            : `验证失败：${sourceHealth[s.id].error}`
+                          : "尚未验证"
+                      }
+                      aria-label={
+                        sourceHealth[s.id]
+                          ? sourceHealth[s.id].ok
+                            ? "验证通过"
+                            : "验证失败"
+                          : "尚未验证"
+                      }
+                    />
+                    <span className="source-name-label">{s.bookSourceName}</span>
+                  </span>
                   {s.is_builtin && (
                     <span className="source-name-tag text-[10px] bg-indigo-950 text-indigo-400 px-1.5 py-0.5 rounded border border-indigo-800/40">
                       内置
@@ -1420,25 +1596,25 @@ function DownloadsView({ downloads, onReload, showToast, requestConfirmation }) 
             return (
               <div
                 key={d.id}
-                className="bg-[#111827] border border-slate-800 rounded-xl p-5 shadow-sm space-y-3"
+                className="download-task-card bg-[#111827] border border-slate-800 rounded-xl p-5 shadow-sm space-y-3"
               >
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <div className="flex items-center gap-2.5">
-                      <h3 className="text-lg font-bold text-slate-100">{d.book_title}</h3>
-                      <span className="text-xs bg-slate-800 text-slate-400 px-2 py-0.5 rounded">
+                <div className="download-task-header flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4">
+                  <div className="download-task-info min-w-0 flex-1">
+                    <div className="download-task-title-line flex flex-wrap items-center gap-2">
+                      <h3 className="min-w-0 break-words text-lg font-bold text-slate-100">{d.book_title}</h3>
+                      <span className="max-w-full whitespace-normal break-words text-xs bg-slate-800 text-slate-400 px-2 py-0.5 rounded">
                         {d.author || "未知作者"}
                       </span>
-                      <span className="text-xs bg-indigo-950 text-indigo-400 px-2 py-0.5 rounded border border-indigo-800/40">
+                      <span className="max-w-full whitespace-normal break-words text-xs bg-indigo-950 text-indigo-400 px-2 py-0.5 rounded border border-indigo-800/40">
                         {d.source_name || "书源"}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-500 mt-1 font-mono">
+                    <p className="mt-1 break-words text-xs text-slate-500 font-mono">
                       创建时间：{new Date(d.created_at).toLocaleString("zh-CN")} · 已缓存约 {sizeMB} MB
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="download-task-actions flex flex-wrap items-center justify-start sm:justify-end gap-2">
                     {d.status === "downloading" && (
                       <button
                         onClick={() => handleTaskAction(d.id, "pause", d.book_title)}
@@ -1873,26 +2049,43 @@ function ReaderModal({ readerState, onClose, onChapterChange, onAddToBookshelf, 
 // ---------------------------------------------------------------------
 function BookDetailModal({ data, onClose, onStartReading, onAddToBookshelf, onCreateDownload }) {
   const { info, chapters, sourceName } = data;
+  const chapterList = Array.isArray(chapters) ? chapters : [];
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-[#111827] border border-slate-800 w-full max-w-3xl rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[85vh]">
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" aria-busy={data.loading}>
+      <div className="bg-[#111827] border border-slate-800 w-full max-w-3xl rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90dvh]">
         {/* Header */}
         <div className="p-5 border-b border-slate-800 flex items-start justify-between gap-4">
           <div className="flex gap-4">
             <div className="w-20 h-28 rounded-lg bg-slate-800 overflow-hidden shrink-0 border border-slate-700">
-              {info.coverUrl && (
+              {data.loading ? (
+                <div className="h-full w-full animate-pulse bg-slate-700" />
+              ) : info.coverUrl ? (
                 <img src={info.coverUrl} alt={info.title} className="w-full h-full object-cover" />
-              )}
+              ) : null}
             </div>
 
-            <div>
-              <h2 className="text-xl font-bold text-white">{info.title}</h2>
-              <p className="text-xs text-indigo-400 font-medium mt-1">作者：{info.author || "未知"}</p>
-              <span className="inline-block mt-2 text-[11px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded">
-                来源：{sourceName}
-              </span>
-              <p className="text-xs text-slate-400 line-clamp-2 mt-2">{info.intro || "暂无简介"}</p>
+            <div className="min-w-0 flex-1">
+              {data.loading ? (
+                <div className="space-y-3 pt-1">
+                  <div className="h-5 w-48 max-w-full animate-pulse rounded bg-slate-700" />
+                  <div className="h-3 w-28 animate-pulse rounded bg-slate-800" />
+                  <div className="h-5 w-20 animate-pulse rounded bg-slate-800" />
+                  <div className="space-y-2 pt-1">
+                    <div className="h-3 w-full max-w-md animate-pulse rounded bg-slate-800" />
+                    <div className="h-3 w-3/4 max-w-sm animate-pulse rounded bg-slate-800" />
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <h2 className="text-xl font-bold text-white">{info.title}</h2>
+                  <p className="text-xs text-indigo-400 font-medium mt-1">作者：{info.author || "未知"}</p>
+                  <span className="inline-block mt-2 text-[11px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded">
+                    来源：{sourceName}
+                  </span>
+                  <p className="text-xs text-slate-400 line-clamp-2 mt-2">{info.intro || "暂无简介"}</p>
+                </>
+              )}
             </div>
           </div>
 
@@ -1903,42 +2096,75 @@ function BookDetailModal({ data, onClose, onStartReading, onAddToBookshelf, onCr
 
         {/* Action Bar */}
         <div className="p-4 bg-slate-900/60 border-b border-slate-800 flex items-center justify-between text-xs">
-          <span className="text-slate-400 font-medium">共 {chapters.length} 章节</span>
+          {data.loading ? (
+            <div className="h-4 w-20 animate-pulse rounded bg-slate-800" />
+          ) : (
+            <span className="text-slate-400 font-medium">共 {chapterList.length} 章节</span>
+          )}
 
           <div className="flex gap-2">
-            <button
-              onClick={onAddToBookshelf}
-              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-md font-medium transition"
-            >
-              + 加入书架
-            </button>
-            <button
-              onClick={() => onCreateDownload(chapters)}
-              className="px-3 py-1.5 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 rounded-md font-medium transition"
-            >
-              全本离线下载
-            </button>
-            <button
-              onClick={() => onStartReading(0)}
-              className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-medium rounded-md transition"
-            >
-              从第一章阅读
-            </button>
+            {!data.loading && (
+              <button
+                onClick={onAddToBookshelf}
+                className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-md font-medium transition"
+              >
+                + 加入书架
+              </button>
+            )}
+            {!data.loading && chapterList.length > 0 && (
+              <>
+                <button
+                  onClick={() => onCreateDownload(chapterList)}
+                  className="px-3 py-1.5 bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 rounded-md font-medium transition"
+                >
+                  全本离线下载
+                </button>
+                <button
+                  onClick={() => onStartReading(0)}
+                  className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-medium rounded-md transition"
+                >
+                  从第一章阅读
+                </button>
+              </>
+            )}
           </div>
         </div>
 
         {/* Chapters List Grid */}
-        <div className="flex-1 overflow-y-auto p-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-xs">
-          {chapters.map((ch, idx) => (
-            <button
-              key={idx}
-              onClick={() => onStartReading(idx)}
-              className="p-2 bg-slate-900 hover:bg-indigo-950/50 hover:text-indigo-300 border border-slate-800 rounded text-left truncate text-slate-300 transition"
-            >
-              {ch.title}
-            </button>
-          ))}
-        </div>
+        {data.loading ? (
+          <div className="min-h-0 flex-1 overflow-y-auto p-4 grid grid-cols-3 lg:grid-cols-4 gap-2" aria-label="正在加载章节目录">
+            {Array.from({ length: 12 }, (_, index) => (
+              <div key={index} className="min-h-12 rounded border border-slate-800 bg-slate-900 p-2.5">
+                <div className={`h-3 animate-pulse rounded bg-slate-800 ${index % 3 === 0 ? "w-3/4" : "w-full"}`} />
+                <div className="mt-2 h-3 w-1/2 animate-pulse rounded bg-slate-800" />
+              </div>
+            ))}
+          </div>
+        ) : chapterList.length > 0 ? (
+          <div className="min-h-0 flex-1 overflow-y-auto p-4 grid grid-cols-3 lg:grid-cols-4 gap-2">
+            {chapterList.map((ch, idx) => (
+              <button
+                key={idx}
+                onClick={() => onStartReading(idx)}
+                className="min-h-12 p-2.5 bg-slate-900 hover:bg-indigo-950/50 hover:text-indigo-300 border border-slate-800 rounded text-left text-xs leading-5 whitespace-normal break-words text-slate-300 transition"
+              >
+                {ch.title}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="min-h-64 flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
+            <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-slate-900 text-slate-400">
+              <AlertCircle className="h-6 w-6" />
+            </div>
+            <h3 className="text-sm font-semibold text-slate-200">暂未获取到章节目录</h3>
+            <p className="mt-2 max-w-sm text-xs leading-5 text-slate-400">
+              {data.error
+                ? `目录加载失败：${data.error}`
+                : "可以先将本书加入书架，或检查书源目录规则和目标站点是否可用。"}
+            </p>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -10,6 +10,7 @@ import {
   BookSearchResult
 } from "./legado-parser";
 import { APP_PAGES } from "./page-routes";
+import { decodeResponseText } from "./encoding";
 
 const SESSION_COOKIE = "yuedu_session";
 const SESSION_LIFETIME_SECONDS = 7 * 24 * 60 * 60;
@@ -296,27 +297,14 @@ export class App extends DurableObject {
     }
 
     const buffer = await res.arrayBuffer();
-
-    // Try GBK decoding if charset specified or detected
-    let html = "";
-    try {
-      const decoderGBK = new TextDecoder("gbk");
-      const decoded = decoderGBK.decode(buffer);
-      if (decoded.includes("charset=gbk") || decoded.includes("charset=GBK") || decoded.includes("charset=gb2312")) {
-        return decoded;
-      }
-      html = decoded;
-    } catch (e) {}
-
-    if (!html) {
-      const decoderUTF8 = new TextDecoder("utf-8");
-      html = decoderUTF8.decode(buffer);
-    }
-
-    return html;
+    return decodeResponseText(buffer, res.headers.get("content-type") || "");
   }
 
-  private async fetchSearchPage(source: LegadoSourceRule, keyword: string): Promise<{ html: string; url: string }> {
+  private async fetchSearchPage(
+    source: LegadoSourceRule,
+    keyword: string,
+    timeoutMs = 0
+  ): Promise<{ html: string; url: string }> {
     const searchRule = source.searchUrl || "";
     const optionsStart = searchRule.indexOf(",{");
     const urlTemplate = optionsStart === -1 ? searchRule : searchRule.slice(0, optionsStart);
@@ -335,7 +323,8 @@ export class App extends DurableObject {
     const html = await this.fetchPage(url, source.header, {
       method,
       ...(body && method !== "GET" ? { body } : {}),
-      headers
+      headers,
+      ...(timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {})
     });
     return { html, url };
   }
@@ -445,6 +434,23 @@ export class App extends DurableObject {
       return c.json({ ok: true, importedCount });
     });
 
+    this.app.post("/api/sources/bulk-delete", async c => {
+      const body = await c.req.json<{ ids?: unknown }>();
+      if (
+        !Array.isArray(body.ids) ||
+        body.ids.length === 0 ||
+        !body.ids.every(id => typeof id === "string" && id.trim().length > 0)
+      ) {
+        return c.json({ ok: false, error: "A non-empty array of source IDs is required" }, 400);
+      }
+
+      const ids = [...new Set(body.ids as string[])];
+      for (const id of ids) {
+        this.ctx.storage.sql.exec(`DELETE FROM book_sources WHERE id = ?`, id);
+      }
+      return c.json({ ok: true, deletedCount: ids.length });
+    });
+
     // Update single source
     this.app.put("/api/sources/:id", async c => {
       const id = c.req.param("id");
@@ -485,12 +491,6 @@ export class App extends DurableObject {
       return c.json({ ok: true });
     });
 
-    // Reset built-in sources
-    this.app.post("/api/sources/reset-builtin", c => {
-      this.seedBuiltinSources();
-      return c.json({ ok: true, message: "Reset to default builtin sources successful" });
-    });
-
     // Test a source rule interactively
     this.app.post("/api/sources/test", async c => {
       const { source, testKeyword, testUrl } = await c.req.json<{
@@ -499,10 +499,13 @@ export class App extends DurableObject {
         testUrl?: string;
       }>();
 
+      const debugTimeoutMs = 6000;
       const startTime = Date.now();
       try {
         if (testUrl) {
-          const html = await this.fetchPage(testUrl, source.header);
+          const html = await this.fetchPage(testUrl, source.header, {
+            signal: AbortSignal.timeout(debugTimeoutMs)
+          });
           const chapters = parseToc(html, source, testUrl);
           const bookInfo = parseBookInfo(html, source, testUrl);
           const content = parseChapterContent(html, source);
@@ -523,7 +526,7 @@ export class App extends DurableObject {
             return c.json({ ok: false, error: "Search URL rule is empty" });
           }
 
-          const { html, url } = await this.fetchSearchPage(source, keyword);
+          const { html, url } = await this.fetchSearchPage(source, keyword, debugTimeoutMs);
           const results = parseSearchResults(html, source, url);
           const elapsed = Date.now() - startTime;
 
@@ -536,12 +539,64 @@ export class App extends DurableObject {
           });
         }
       } catch (err: any) {
+        const error = err.name === "TimeoutError" || err.name === "AbortError"
+          ? `调试请求超时（${debugTimeoutMs / 1000} 秒）`
+          : err.message || String(err);
         return c.json({
           ok: false,
           elapsed: Date.now() - startTime,
-          error: err.message || String(err)
+          error
         });
       }
+    });
+
+    this.app.post("/api/sources/validate", async c => {
+      const rows = this.ctx.storage.sql
+        .exec(`SELECT id, name, rule_json FROM book_sources ORDER BY weight DESC, created_at DESC`)
+        .toArray();
+      const results = new Array<{
+        id: string;
+        sourceName: string;
+        ok: boolean;
+        resultCount: number;
+        error?: string;
+      }>(rows.length);
+      let nextIndex = 0;
+
+      const validateNext = async () => {
+        while (nextIndex < rows.length) {
+          const index = nextIndex++;
+          const row = rows[index];
+          const result = {
+            id: row.id as string,
+            sourceName: row.name as string,
+            ok: false,
+            resultCount: 0,
+            error: ""
+          };
+
+          try {
+            const source = JSON.parse(row.rule_json as string) as LegadoSourceRule;
+            result.sourceName = source.bookSourceName || result.sourceName;
+            if (!source.searchUrl) {
+              result.error = "未配置搜索规则";
+            } else {
+              const { html, url } = await this.fetchSearchPage(source, "三国", 5000);
+              const matches = parseSearchResults(html, source, url);
+              result.resultCount = matches.length;
+              if (matches.length > 0) result.ok = true;
+              else result.error = "未解析到搜索结果，可能搜索规则已失效";
+            }
+          } catch (error) {
+            result.error = error instanceof Error ? error.message : String(error);
+          }
+
+          results[index] = result;
+        }
+      };
+
+      await Promise.all(Array.from({ length: Math.min(20, rows.length) }, () => validateNext()));
+      return c.json({ ok: true, checked: results.length, results });
     });
 
     // -------------------------------------------------------------------

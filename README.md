@@ -69,9 +69,10 @@ npx wrangler dev    # 启动 Worker 开发环境（需先执行 npm run build）
 | `POST` | `/api/auth/logout` | 退出登录 |
 | `GET` | `/api/sources` | 获取书源 |
 | `POST` | `/api/sources` | 新增或批量导入书源 |
+| `POST` | `/api/sources/bulk-delete` | 批量删除书源，JSON 请求体为 `{"ids":["书源ID"]}` |
+| `POST` | `/api/sources/validate` | 验证全部书源的搜索请求及结果解析 |
 | `PUT` | `/api/sources/:id` | 更新书源 |
 | `DELETE` | `/api/sources/:id` | 删除书源 |
-| `POST` | `/api/sources/reset-builtin` | 重置内置书源 |
 | `POST` | `/api/sources/test` | 测试书源规则 |
 | `GET` | `/api/search?q=关键词` | 搜索书籍；可选 `sourceId` 限定书源 |
 | `GET` | `/api/book/info?url=...` | 获取书籍信息和目录 |
@@ -90,6 +91,10 @@ npx wrangler dev    # 启动 Worker 开发环境（需先执行 npm run build）
 解析器在 Cloudflare Worker 中处理静态规则，支持常见 HTML/CSS 选择器、Legado 选择器索引和组合操作符、部分 JSONPath，以及 XPath 1.0 规则。
 
 Worker 不执行任意 Legado `@js` / `<js>` JavaScript，也不支持依赖动态网络请求的 `@get` 规则。遇到这些规则会返回明确错误；内置 QQ 书源包含单独适配的章节 URL 规则。因此当前实现提升了静态规则兼容性，但不等同于完整 Legado 运行时。
+
+书源响应会优先按 BOM、HTTP `Content-Type` 或 HTML `meta` 中声明的编码解码；未声明编码时使用 UTF-8，并在数据不是有效 UTF-8 时回退到 GBK。
+
+书源管理页的验证功能会使用关键词「三国」对所有书源执行搜索；请求失败、规则错误或未解析到结果都会标记为异常，并可选择批量清除。没有搜索规则或目标站点不包含该关键词的有效书源也可能被标记异常，请在清除前检查名称。
 
 ## 数据与安全说明
 
