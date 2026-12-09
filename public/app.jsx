@@ -948,13 +948,27 @@ function SearchView({ sources, bookshelf, onStartReading, onAddToBookshelf, onOp
   const [searchResponse, setSearchResponse] = useState(null);
   const [searchError, setSearchError] = useState("");
   const searchInputRef = useRef(null);
+  const activeSearchControllerRef = useRef(null);
+
+  useEffect(() => () => activeSearchControllerRef.current?.abort(), []);
 
   const handleSearch = async (targetKey = null) => {
     const q = (targetKey || query).trim();
     if (!q) return;
 
+    activeSearchControllerRef.current?.abort();
+    const controller = new AbortController();
+    activeSearchControllerRef.current = controller;
     setIsSearching(true);
-    setSearchResponse(null);
+    setSearchResponse({
+      query: q,
+      total: 0,
+      results: [],
+      completedSources: 0,
+      totalSources: selectedSourceId
+        ? 1
+        : sources.filter(source => source.enabled).length
+    });
     setSearchError("");
 
     try {
@@ -963,12 +977,76 @@ function SearchView({ sources, bookshelf, onStartReading, onAddToBookshelf, onOp
         url += `&sourceId=${encodeURIComponent(selectedSourceId)}`;
       }
 
-      const res = await apiFetch(url);
-      setSearchResponse(res);
+      const response = await fetch(url, { signal: controller.signal });
+      if (!response.ok) {
+        if (response.status === 401) window.dispatchEvent(new Event("auth:expired"));
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.error || `HTTP ${response.status}`);
+      }
+      if (!response.body) throw new Error("浏览器不支持搜索结果流式接收");
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      const seen = new Set();
+      const results = [];
+      const normalizedQuery = q.trim().toLocaleLowerCase();
+      let buffer = "";
+
+      const processEvent = event => {
+        if (event.type === "batch") {
+          for (const book of event.results || []) {
+            const key = `${book.title.trim()}__${book.author.trim()}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            results.push(book);
+          }
+          results.sort((a, b) => {
+            const aMatches = a.title.trim().toLocaleLowerCase() === normalizedQuery;
+            const bMatches = b.title.trim().toLocaleLowerCase() === normalizedQuery;
+            return Number(bMatches) - Number(aMatches);
+          });
+          setSearchResponse({
+            query: q,
+            total: results.length,
+            results: [...results],
+            completedSources: event.completedSources,
+            totalSources: event.totalSources
+          });
+        } else if (event.type === "done") {
+          setSearchResponse(current => current?.query === q
+            ? {
+                ...current,
+                total: event.total,
+                completedSources: event.completedSources,
+                totalSources: event.totalSources
+              }
+            : current);
+        } else if (event.type === "error") {
+          throw new Error(event.error || "搜索流处理失败");
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        buffer += decoder.decode(value, { stream: !done });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+        for (const line of lines) {
+          if (line.trim()) processEvent(JSON.parse(line));
+        }
+        if (done) break;
+      }
+      if (buffer.trim()) processEvent(JSON.parse(buffer));
     } catch (err) {
-      setSearchError(err.message || "搜索请求失败，请稍后重试。");
+      if (err.name !== "AbortError") {
+        controller.abort();
+        setSearchError(err.message || "搜索请求失败，请稍后重试。");
+      }
     } finally {
-      setIsSearching(false);
+      if (activeSearchControllerRef.current === controller) {
+        activeSearchControllerRef.current = null;
+        setIsSearching(false);
+      }
     }
   };
 
@@ -1038,12 +1116,19 @@ function SearchView({ sources, bookshelf, onStartReading, onAddToBookshelf, onOp
       {/* Search Result Count */}
       {searchResponse && (
         <div className="bg-slate-900/50 border border-slate-800/80 rounded-lg p-3 text-xs text-slate-400">
-          找到 <span className="text-indigo-400 font-semibold">{searchResponse.total}</span> 本相关小说
+          {isSearching
+            ? <>已找到 <span className="text-indigo-400 font-semibold">{searchResponse.total}</span> 本，已完成 {searchResponse.completedSources} / {searchResponse.totalSources} 个书源</>
+            : <>找到 <span className="text-indigo-400 font-semibold">{searchResponse.total}</span> 本相关小说</>}
+        </div>
+      )}
+      {searchError && searchResponse && (
+        <div className="rounded-lg border border-amber-900/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-300">
+          搜索中断：{searchError}；已返回的结果仍可使用。
         </div>
       )}
 
       {/* Results Grid */}
-      {isSearching ? (
+      {isSearching && searchResponse?.completedSources === 0 ? (
         <div className="search-loading-grid grid grid-cols-1 md:grid-cols-2 gap-4" aria-label="正在搜索书源" aria-busy="true">
           {[1, 2, 3, 4].map(i => (
             <div key={i} className="search-skeleton-card">
@@ -1069,14 +1154,14 @@ function SearchView({ sources, bookshelf, onStartReading, onAddToBookshelf, onOp
             </div>
           ))}
         </div>
-      ) : searchError ? (
+      ) : searchError && (!searchResponse || searchResponse.results?.length === 0) ? (
         <div className="search-empty-state search-error-state">
           <div className="search-empty-icon"><AlertCircle className="h-6 w-6" /></div>
           <h3>搜索暂时失败</h3>
           <p>{searchError}</p>
           <button type="button" onClick={() => handleSearch()}>重试搜索</button>
         </div>
-      ) : searchResponse?.results?.length === 0 ? (
+      ) : !isSearching && searchResponse?.results?.length === 0 ? (
         <div className="search-empty-state">
           <div className="search-empty-icon"><BookOpen className="h-6 w-6" /></div>
           <h3>没有找到相关书籍</h3>
@@ -1377,7 +1462,7 @@ function SourcesView({ sources, onReload, onOpenImport, showToast, requestConfir
             className="inline-flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-lg text-sm font-medium transition shadow-sm"
           >
             <Plus className="w-4 h-4" />
-            导入 Legado 书源
+            导入书源
           </button>
         </div>
       </div>

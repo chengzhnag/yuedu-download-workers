@@ -74,7 +74,7 @@ npx wrangler dev    # 启动 Worker 开发环境（需先执行 npm run build）
 | `PUT` | `/api/sources/:id` | 更新书源 |
 | `DELETE` | `/api/sources/:id` | 删除书源 |
 | `POST` | `/api/sources/test` | 测试书源规则 |
-| `GET` | `/api/search?q=关键词` | 搜索书籍；可选 `sourceId` 限定书源 |
+| `GET` | `/api/search?q=关键词` | 以 NDJSON 流式分批返回搜索结果；可选 `sourceId` 限定书源，每个书源请求超过 5 秒会取消 |
 | `GET` | `/api/book/info?url=...` | 获取书籍信息和目录 |
 | `GET` | `/api/book/chapter?url=...` | 获取章节正文 |
 | `GET`, `POST` | `/api/bookshelf` | 查询或添加书架条目 |

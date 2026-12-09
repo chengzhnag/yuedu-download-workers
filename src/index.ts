@@ -303,7 +303,8 @@ export class App extends DurableObject {
   private async fetchSearchPage(
     source: LegadoSourceRule,
     keyword: string,
-    timeoutMs = 0
+    timeoutMs = 0,
+    parentSignal?: AbortSignal
   ): Promise<{ html: string; url: string }> {
     const searchRule = source.searchUrl || "";
     const optionsStart = searchRule.indexOf(",{");
@@ -320,11 +321,16 @@ export class App extends DurableObject {
       headers["Content-Type"] = "application/x-www-form-urlencoded";
     }
 
+    const signals = [
+      ...(timeoutMs > 0 ? [AbortSignal.timeout(timeoutMs)] : []),
+      ...(parentSignal ? [parentSignal] : [])
+    ];
+    const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
     const html = await this.fetchPage(url, source.header, {
       method,
       ...(body && method !== "GET" ? { body } : {}),
       headers,
-      ...(timeoutMs > 0 ? { signal: AbortSignal.timeout(timeoutMs) } : {})
+      ...(signal ? { signal } : {})
     });
     return { html, url };
   }
@@ -620,59 +626,92 @@ export class App extends DurableObject {
       const rows = this.ctx.storage.sql.exec(query).toArray();
       const sources: LegadoSourceRule[] = rows.map(r => JSON.parse(r.rule_json as string));
 
-      // Execute multi-source search concurrently
-      const searchPromises = sources.map(async source => {
-        const startTime = Date.now();
-        try {
-          if (!source.searchUrl) return { sourceName: source.bookSourceName, results: [], elapsed: 0, ok: false };
-          const { html, url } = await this.fetchSearchPage(source, q);
-          const results = parseSearchResults(html, source, url);
-          return {
-            sourceName: source.bookSourceName,
-            sourceUrl: source.bookSourceUrl,
-            results,
-            elapsed: Date.now() - startTime,
-            ok: true
+      const encoder = new TextEncoder();
+      const abortController = new AbortController();
+      let cancelled = false;
+      const stream = new ReadableStream<Uint8Array>({
+        start: controller => {
+          const send = (event: Record<string, unknown>) => {
+            if (!cancelled) controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
           };
-        } catch (err: any) {
-          return {
-            sourceName: source.bookSourceName,
-            sourceUrl: source.bookSourceUrl,
-            results: [],
-            elapsed: Date.now() - startTime,
-            ok: false,
-            error: err.message
-          };
+
+          return (async () => {
+            const seen = new Set<string>();
+            let total = 0;
+            let completed = 0;
+
+            await Promise.all(sources.map(async source => {
+              const startTime = Date.now();
+              const result: {
+                sourceName: string;
+                count: number;
+                elapsed: number;
+                ok: boolean;
+                error?: string;
+              } = {
+                sourceName: source.bookSourceName,
+                count: 0,
+                elapsed: 0,
+                ok: false
+              };
+              let matches: BookSearchResult[] = [];
+
+              try {
+                if (!source.searchUrl) {
+                  result.error = "Search URL rule is empty";
+                } else {
+                  const { html, url } = await this.fetchSearchPage(source, q, 5000, abortController.signal);
+                  matches = parseSearchResults(html, source, url);
+                  result.count = matches.length;
+                  result.ok = true;
+                }
+              } catch (error) {
+                result.error = error instanceof Error && error.name === "TimeoutError"
+                  ? "Search timed out after 5 seconds"
+                  : error instanceof Error
+                  ? error.message
+                  : String(error);
+              }
+
+              result.elapsed = Date.now() - startTime;
+              const batch: BookSearchResult[] = [];
+              for (const item of matches) {
+                const key = `${item.title.trim()}__${item.author.trim()}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                batch.push(item);
+                total++;
+              }
+              completed++;
+              send({
+                type: "batch",
+                query: q,
+                results: batch,
+                source: result,
+                completedSources: completed,
+                totalSources: sources.length
+              });
+            }));
+
+            send({ type: "done", query: q, total, completedSources: completed, totalSources: sources.length });
+            if (!cancelled) controller.close();
+          })().catch(error => {
+            send({ type: "error", error: error instanceof Error ? error.message : String(error) });
+            if (!cancelled) controller.close();
+          });
+        },
+        cancel: () => {
+          cancelled = true;
+          abortController.abort();
         }
       });
 
-      const sourceResults = await Promise.all(searchPromises);
-
-      // Flatten & deduplicate search results by title + author
-      const allResults: BookSearchResult[] = [];
-      const seen = new Set<string>();
-
-      for (const sr of sourceResults) {
-        for (const item of sr.results) {
-          const key = `${item.title.trim()}__${item.author.trim()}`;
-          if (!seen.has(key)) {
-            seen.add(key);
-            allResults.push(item);
-          }
+      return new Response(stream, {
+        headers: {
+          "Content-Type": "application/x-ndjson; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          "X-Content-Type-Options": "nosniff"
         }
-      }
-
-      return c.json({
-        ok: true,
-        query: q,
-        total: allResults.length,
-        results: allResults,
-        sourcesTested: sourceResults.map(s => ({
-          sourceName: s.sourceName,
-          count: s.results.length,
-          elapsed: s.elapsed,
-          ok: s.ok
-        }))
       });
     });
 
