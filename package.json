@@ -1,6 +1,8 @@
 {
   "name": "yuedu-download-workers",
   "version": "1.0.0",
+  "private": true,
+  "description": "Deprecated: Legacy Legado/Cloudflare Workers prototype",
   "type": "module",
   "scripts": {
     "build": "vite build",

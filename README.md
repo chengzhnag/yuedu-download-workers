@@ -1,5 +1,10 @@
 # 阅读下载 Workers
 
+> [!WARNING]
+> **项目已废弃（Deprecated）**
+>
+> 本项目不再维护。纯 Cloudflare Worker 环境无法完整执行 Legado 中大量基于 `@js`、`<js>` 和动态网络请求的书源规则，因此不能保证现有 Legado 书源兼容性。请勿依赖此项目进行长期部署。
+
 基于 Cloudflare Workers 的在线书源搜索、阅读与章节下载应用。前端使用 React、Vite 和 TypeScript 构建为静态资源；后端使用 Hono，并通过 Durable Object SQLite 保存书源、书架和下载任务。
 
 ## 功能
